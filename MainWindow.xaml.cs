@@ -93,8 +93,8 @@ public partial class MainWindow : Window
             }
             else
             {
-                SetFrequencyState("ไม่พบอุปกรณ์กล้อง USB", isOk: false);
-                SetStatus("ไม่พบกล้องวิดีโอในระบบ กรุณาเสียบสาย USB ของชุด Logi GROUP แล้วกด 'รีเฟรช'", isWarning: true);
+                SetFrequencyState("ไม่พบอุปกรณ์กล้อง USB", isActiveLock: false);
+                SetStatus("ไม่พบกล้องวิดีโอในระบบ กรุณาเสียบสาย USB ของชุด Logi GROUP แล้วกด 'รีเฟรช'", isAttention: true);
                 DisableAllCameraControls();
             }
 
@@ -133,8 +133,8 @@ public partial class MainWindow : Window
         bool wasPreviewing = _camera.IsPreviewRunning;
         if (!_camera.Connect(dev))
         {
-            SetFrequencyState("เชื่อมต่อกล้องไม่สำเร็จ", isOk: false);
-            SetStatus($"ไม่สามารถเชื่อมต่อกับกล้อง '{dev.Name}' ได้", isWarning: true);
+            SetFrequencyState("เชื่อมต่อกล้องไม่สำเร็จ", isActiveLock: false);
+            SetStatus($"ไม่สามารถเชื่อมต่อกับกล้อง '{dev.Name}' ได้", isAttention: true);
             DisableAllCameraControls();
             return;
         }
@@ -167,21 +167,21 @@ public partial class MainWindow : Window
 
                 string label = freq switch
                 {
-                    PowerLineFreqValue.Hz50 => "ล็อกความถี่ 50 Hz (ป้องกันภาพลายสำหรับไฟประเทศไทย)",
-                    PowerLineFreqValue.Hz60 => "ตั้งไว้ที่ 60 Hz — แนะนำให้สลับเป็น 50 Hz หากภาพเป็นเส้นลาย",
+                    PowerLineFreqValue.Hz50 => "ล็อกความถี่ 50 Hz แล้ว (ป้องกันภาพลายสำหรับระบบไฟประเทศไทย)",
+                    PowerLineFreqValue.Hz60 => "ตั้งไว้ที่ 60 Hz — แนะนำให้สลับเป็น 50 Hz หากภาพเกิดเส้นลาย",
                     PowerLineFreqValue.Auto => "โหมดคำนวณความถี่ไฟอัตโนมัติ (Auto)",
                     _ => "ปิดระบบชดเชยความถี่ไฟ (Off)"
                 };
-                SetFrequencyState(label, isOk: freq == PowerLineFreqValue.Hz50 || freq == PowerLineFreqValue.Auto);
-                SetStatus($"เชื่อมต่อ '{_camera.CurrentDevice?.Name}' สำเร็จ ({method})", isWarning: false);
+                SetFrequencyState(label, isActiveLock: freq == PowerLineFreqValue.Hz50 || freq == PowerLineFreqValue.Auto);
+                SetStatus($"เชื่อมต่อ '{_camera.CurrentDevice?.Name}' สำเร็จ ({method})", isAttention: false);
             }
             else
             {
                 Freq50Btn.IsEnabled = Freq60Btn.IsEnabled = FreqAutoBtn.IsEnabled = FreqOffBtn.IsEnabled = true;
                 Freq50Btn.IsChecked = Freq60Btn.IsChecked = FreqAutoBtn.IsChecked = FreqOffBtn.IsChecked = false;
 
-                SetFrequencyState("กล้องจำลองไม่ส่งค่า Hz คืน — กดปุ่ม 50 Hz · ไทย เพื่อสั่งงานเมื่อต่อกล้องจริง", isOk: false);
-                SetStatus($"เชื่อมต่อ '{_camera.CurrentDevice?.Name}' แล้ว · เมื่อเสียบชุด Logi GROUP จริงจะอ่านและสลับ 50/60 Hz ได้ทันที", isWarning: true);
+                SetFrequencyState("พร้อมส่งคำสั่ง — กดปุ่ม 50 Hz · ไทย เพื่อตั้งค่ากันภาพลายเมื่อต่อกล้องจริง", isActiveLock: false);
+                SetStatus($"เชื่อมต่อ '{_camera.CurrentDevice?.Name}' แล้ว · เมื่อเสียบชุด Logi GROUP จริงจะอ่านและสลับ 50/60 Hz ได้ทันที", isAttention: false);
             }
 
             _panRange = _camera.GetCameraControlRange(CameraControlProperty.Pan);
@@ -301,13 +301,13 @@ public partial class MainWindow : Window
                 PowerLineFreqValue.Auto => "ตั้งความถี่ Auto แล้ว",
                 _ => "ปิด Anti-Flicker แล้ว"
             };
-            SetFrequencyState(stateText, isOk: freq == PowerLineFreqValue.Hz50 || freq == PowerLineFreqValue.Auto);
-            SetStatus(msg, isWarning: false);
+            SetFrequencyState(stateText, isActiveLock: freq == PowerLineFreqValue.Hz50 || freq == PowerLineFreqValue.Auto);
+            SetStatus(msg, isAttention: false);
         }
         else
         {
-            SetFrequencyState("อุปกรณ์ปัจจุบันไม่รับคำสั่ง UVC 50/60 Hz", isOk: false);
-            SetStatus(msg, isWarning: true);
+            SetFrequencyState("อุปกรณ์ปัจจุบันไม่รับคำสั่ง UVC 50/60 Hz", isActiveLock: false);
+            SetStatus(msg, isAttention: true);
         }
     }
 
@@ -320,7 +320,7 @@ public partial class MainWindow : Window
     {
         IntPtr hwnd = new WindowInteropHelper(this).Handle;
         bool ok = _camera.ShowNativeDriverDialog(hwnd, out string msg);
-        SetStatus(msg, isWarning: !ok);
+        SetStatus(msg, isAttention: !ok);
         if (ok) LoadAllCameraCapabilities();
     }
 
@@ -332,11 +332,11 @@ public partial class MainWindow : Window
         {
             SetStatus(enable
                 ? "เปิดระบบส่งคำสั่ง 50 Hz อัตโนมัติทุกครั้งที่เปิดเครื่องแล้ว"
-                : "ปิดระบบส่งคำสั่งอัตโนมัติเมื่อเปิดเครื่องแล้ว", isWarning: false);
+                : "ปิดระบบส่งคำสั่งอัตโนมัติเมื่อเปิดเครื่องแล้ว", isAttention: false);
         }
         else
         {
-            SetStatus("ไม่สามารถบันทึกค่า Startup ลง Windows Registry ได้", isWarning: true);
+            SetStatus("ไม่สามารถบันทึกค่า Startup ลง Windows Registry ได้", isAttention: true);
         }
     }
 
@@ -350,7 +350,7 @@ public partial class MainWindow : Window
         {
             _camera.StopPreview();
             UpdatePreviewUiState(running: false);
-            SetStatus("ปิดพรีวิวภาพสดแล้ว — สตรีมวิดีโอว่างพร้อมใช้สำหรับ Zoom / Teams", isWarning: false);
+            SetStatus("ปิดพรีวิวภาพสดแล้ว — สตรีมวิดีโอว่างพร้อมใช้สำหรับ Zoom / Teams", isAttention: false);
         }
         else
         {
@@ -364,12 +364,12 @@ public partial class MainWindow : Window
         {
             _previewBitmap = null;
             UpdatePreviewUiState(running: true);
-            SetStatus($"เปิดพรีวิวภาพสด '{_camera.CurrentDevice?.Name}' ({_camera.FrameWidth}×{_camera.FrameHeight})", isWarning: false);
+            SetStatus($"เปิดพรีวิวภาพสด '{_camera.CurrentDevice?.Name}' ({_camera.FrameWidth}×{_camera.FrameHeight})", isAttention: false);
         }
         else
         {
             UpdatePreviewUiState(running: false);
-            SetStatus(err, isWarning: true);
+            SetStatus(err, isAttention: true);
         }
     }
 
@@ -380,21 +380,21 @@ public partial class MainWindow : Window
 
         if (running)
         {
-            ViewfinderTallyDot.Fill = (Brush)FindResource("TallyOrange");
+            ViewfinderTallyDot.Fill = (Brush)FindResource("Gold");
             ViewfinderHudText.Text = _camera.FrameWidth > 0
                 ? $"LIVE · {_camera.FrameWidth}×{_camera.FrameHeight}"
                 : "LIVE PREVIEW";
-            ViewfinderHudText.Foreground = new SolidColorBrush(Color.FromRgb(0xF5, 0xF3, 0xEE));
+            ViewfinderHudText.Foreground = (Brush)FindResource("Gold");
             ResolutionText.Text = _camera.FrameWidth > 0
                 ? $"ความละเอียดพรีวิว: {_camera.FrameWidth} × {_camera.FrameHeight} px"
                 : "กำลังรับสัญญาณภาพสด...";
         }
         else
         {
-            ViewfinderTallyDot.Fill = new SolidColorBrush(Color.FromRgb(0x6E, 0x6B, 0x64));
+            ViewfinderTallyDot.Fill = (Brush)FindResource("RosyGranite");
             ViewfinderHudText.Text = "STANDBY · STREAM FREE";
-            ViewfinderHudText.Foreground = new SolidColorBrush(Color.FromRgb(0xA8, 0xA4, 0x9B));
-            ResolutionText.Text = "สตรีมวิดีโอ: ว่างสำหรับโปรแกรมประชุม";
+            ViewfinderHudText.Foreground = (Brush)FindResource("RosyGranite");
+            ResolutionText.Text = "สตรีมวิดีโอ: ปล่อยว่างสำหรับโปรแกรมประชุม";
         }
     }
 
@@ -488,7 +488,7 @@ public partial class MainWindow : Window
         if (_panRange.Supported) PanSlider.Value = _panRange.Default;
         if (_tiltRange.Supported) TiltSlider.Value = _tiltRange.Default;
         if (_zoomRange.Supported) ZoomSlider.Value = _zoomRange.Default;
-        SetStatus("รีเซ็ตตำแหน่งกล้องกลับจุดกึ่งกลาง (Home)", isWarning: false);
+        SetStatus("รีเซ็ตตำแหน่งกล้องกลับจุดกึ่งกลาง (Home)", isAttention: false);
     }
 
     private void PanSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -631,7 +631,7 @@ public partial class MainWindow : Window
 
         _camera.TrySetPowerLineFrequency(PowerLineFreqValue.Hz50, out _);
         LoadAllCameraCapabilities();
-        SetStatus("คืนค่าแสงมาตรฐานโรงงาน พร้อมคงค่าความถี่ 50 Hz แล้ว", isWarning: false);
+        SetStatus("คืนค่าแสงมาตรฐานโรงงาน พร้อมคงค่าความถี่ 50 Hz แล้ว", isAttention: false);
     }
 
     private static int SnapToStep(int val, CameraPropertyRange range)
@@ -657,12 +657,12 @@ public partial class MainWindow : Window
             bool active = slot == _selectedPresetSlot;
 
             btns[i].BorderBrush = active
-                ? (Brush)FindResource("InkPrimary")
-                : (Brush)FindResource("SeamLine");
+                ? (Brush)FindResource("CarbonBlack")
+                : (Brush)FindResource("RosyGranite");
 
             btns[i].Background = active
-                ? new SolidColorBrush(Color.FromRgb(0xFF, 0xFF, 0xFF))
-                : (Brush)FindResource("SurfaceControl");
+                ? (Brush)FindResource("CarbonBlack")
+                : (Brush)FindResource("Parchment");
 
             var headerPanel = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 0, 2) };
             var slotLabel = new TextBlock
@@ -670,7 +670,7 @@ public partial class MainWindow : Window
                 Text = $"M{slot}",
                 FontSize = 10,
                 FontWeight = FontWeights.Bold,
-                Foreground = active ? (Brush)FindResource("TallyOrange") : (Brush)FindResource("InkMuted")
+                Foreground = active ? (Brush)FindResource("Gold") : (Brush)FindResource("DuskBlue")
             };
             DockPanel.SetDock(slotLabel, Dock.Left);
             headerPanel.Children.Add(slotLabel);
@@ -681,7 +681,7 @@ public partial class MainWindow : Window
                 {
                     Width = 5,
                     Height = 5,
-                    Fill = (Brush)FindResource("TallyGreen"),
+                    Fill = active ? (Brush)FindResource("Gold") : (Brush)FindResource("DuskBlue"),
                     VerticalAlignment = VerticalAlignment.Center
                 };
                 DockPanel.SetDock(savedDot, Dock.Right);
@@ -698,8 +698,8 @@ public partial class MainWindow : Window
                     {
                         Text = preset.Title,
                         FontSize = 11.5,
-                        FontWeight = active ? FontWeights.Bold : FontWeights.Medium,
-                        Foreground = (Brush)FindResource("InkPrimary"),
+                        FontWeight = active ? FontWeights.Bold : FontWeights.SemiBold,
+                        Foreground = active ? (Brush)FindResource("Parchment") : (Brush)FindResource("CarbonBlack"),
                         TextTrimming = TextTrimming.CharacterEllipsis,
                         HorizontalAlignment = HorizontalAlignment.Left
                     }
@@ -724,7 +724,7 @@ public partial class MainWindow : Window
         CameraPreset preset = _config.Presets.First(p => p.Slot == slot);
         if (!preset.HasSavedData)
         {
-            SetStatus($"เลือกช่อง M{slot} ({preset.Title}) — จัดมุมกล้องแล้วกด 'บันทึกทับ' เพื่อจำค่า", isWarning: false);
+            SetStatus($"เลือกช่อง M{slot} ({preset.Title}) — จัดมุมกล้องแล้วกด 'บันทึกทับช่องนี้' เพื่อจำค่า", isAttention: false);
             return;
         }
 
@@ -743,7 +743,7 @@ public partial class MainWindow : Window
         if (_backlightRange.Supported && preset.Backlight.HasValue) _camera.SetVideoProcAmp(VideoProcAmpProperty.BacklightCompensation, preset.Backlight.Value, false);
 
         LoadAllCameraCapabilities();
-        SetStatus($"เรียกพรีเซ็ต M{slot}: '{preset.Title}' แล้ว", isWarning: false);
+        SetStatus($"เรียกพรีเซ็ต M{slot}: '{preset.Title}' แล้ว", isAttention: false);
     }
 
     private void SavePresetBtn_Click(object sender, RoutedEventArgs e)
@@ -769,7 +769,7 @@ public partial class MainWindow : Window
 
         PresetStore.Save(_config);
         RefreshPresetButtonsUi();
-        SetStatus($"บันทึกค่าลงช่อง M{_selectedPresetSlot}: '{preset.Title}' เรียบร้อย", isWarning: false);
+        SetStatus($"บันทึกค่าลงช่อง M{_selectedPresetSlot}: '{preset.Title}' เรียบร้อย", isAttention: false);
     }
 
     #endregion
@@ -819,9 +819,6 @@ public partial class MainWindow : Window
         {
             double maxW = Math.Max(0, track.ActualWidth);
             MicMeterFill.Width = Math.Min(maxW, maxW * Math.Min(1.0, peak * 1.35));
-            MicMeterFill.Background = peak > 0.85
-                ? (Brush)FindResource("TallyOrange")
-                : (Brush)FindResource("InkPrimary");
         }
     }
 
@@ -857,7 +854,7 @@ public partial class MainWindow : Window
         bool next = !muted;
         _audio.SetMicMute(next);
         UpdateMuteButtonUi(MicMuteBtn, next, isMic: true);
-        SetStatus(next ? "ปิดไมโครโฟนโต๊ะประชุม (MUTED)" : "เปิดไมโครโฟนโต๊ะประชุมแล้ว", isWarning: next);
+        SetStatus(next ? "ปิดไมโครโฟนโต๊ะประชุม (MUTED)" : "เปิดไมโครโฟนโต๊ะประชุมแล้ว", isAttention: next);
     }
 
     private void SpeakerMuteBtn_Click(object sender, RoutedEventArgs e)
@@ -873,9 +870,9 @@ public partial class MainWindow : Window
         if (muted)
         {
             btn.Content = isMic ? "MUTED" : "ปิดอยู่";
-            btn.Background = (Brush)FindResource("TallyOrange");
-            btn.BorderBrush = (Brush)FindResource("TallyOrange");
-            btn.Foreground = new SolidColorBrush(Colors.White);
+            btn.Background = (Brush)FindResource("CarbonBlack");
+            btn.BorderBrush = (Brush)FindResource("CarbonBlack");
+            btn.Foreground = (Brush)FindResource("Gold");
         }
         else
         {
@@ -889,7 +886,7 @@ public partial class MainWindow : Window
     private void TestChimeBtn_Click(object sender, RoutedEventArgs e)
     {
         CoreAudioController.PlayConferenceTestChime();
-        SetStatus("ส่งสัญญาณเสียงทดสอบลำโพง...", isWarning: false);
+        SetStatus("ส่งสัญญาณเสียงทดสอบลำโพง...", isAttention: false);
     }
 
     #endregion
@@ -907,20 +904,20 @@ public partial class MainWindow : Window
         ScanAndConnectDevices();
     }
 
-    private void SetFrequencyState(string text, bool isOk)
+    private void SetFrequencyState(string text, bool isActiveLock)
     {
         FreqStatusText.Text = text;
-        FreqLedDot.Fill = isOk
-            ? (Brush)FindResource("TallyGreen")
-            : (Brush)FindResource("TallyOrange");
+        FreqStatePill.Background = isActiveLock
+            ? (Brush)FindResource("CarbonBlack")
+            : (Brush)FindResource("DuskBlue");
     }
 
-    private void SetStatus(string message, bool isWarning)
+    private void SetStatus(string message, bool isAttention)
     {
         StatusBarText.Text = $"{DateTime.Now:HH:mm:ss}   {message}";
-        StatusDot.Fill = isWarning
-            ? (Brush)FindResource("TallyOrange")
-            : (Brush)FindResource("TallyGreen");
+        StatusDot.Fill = isAttention
+            ? (Brush)FindResource("Gold")
+            : (Brush)FindResource("RosyGranite");
     }
 
     #endregion
