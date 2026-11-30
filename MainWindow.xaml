@@ -1,0 +1,600 @@
+﻿<Window x:Class="LogiGroupManager.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Logi GROUP Conference Controller — ระบบจัดการกล้องและไมค์ห้องประชุม"
+        Width="1220" Height="790"
+        MinWidth="1020" MinHeight="680"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource BgCanvas}"
+        Foreground="{StaticResource TextPrimary}"
+        FontFamily="Segoe UI"
+        TextOptions.TextFormattingMode="Display"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+
+    <Grid Margin="16,14,16,12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="14" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="10" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- TOP COMMAND BAR -->
+        <Border Grid.Row="0" Background="{StaticResource BgPanel}" BorderBrush="{StaticResource BorderSubtle}"
+                BorderThickness="1" CornerRadius="8" Padding="16,11">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="20" />
+                    <ColumnDefinition Width="265" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <!-- App Title & Camera Icon -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Width="34" Height="34" CornerRadius="7" Background="#0C4A6E" BorderBrush="#0284C7" BorderThickness="1" Margin="0,0,11,0">
+                        <Path Data="M 5 9.5 C 5 8.1 6.1 7 7.5 7 L 15.5 7 C 16.9 7 18 8.1 18 9.5 L 18 16.5 C 18 17.9 16.9 19 15.5 19 L 7.5 19 C 6.1 19 5 17.9 5 16.5 Z M 18 11.2 L 22.5 8.5 L 22.5 17.5 L 18 14.8"
+                              Stroke="#38BDF8" StrokeThickness="1.75" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              Width="26" Height="26" VerticalAlignment="Center" HorizontalAlignment="Center" />
+                    </Border>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="Logi GROUP Controller" FontSize="15.5" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" />
+                        <TextBlock Text="ควบคุมความถี่ไฟ 50/60Hz · มุมกล้อง PTZ · ไมค์คอนเฟอเรนซ์" FontSize="11.5" Foreground="{StaticResource TextSecondary}" />
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- Camera Selector -->
+                <ComboBox x:Name="CameraCombo" Grid.Column="2" Style="{StaticResource DarkComboBox}"
+                          SelectionChanged="CameraCombo_SelectionChanged" VerticalAlignment="Center" />
+
+                <!-- Refresh & Native Driver Dialog -->
+                <StackPanel Grid.Column="3" Orientation="Horizontal" Margin="8,0,0,0" VerticalAlignment="Center">
+                    <Button x:Name="RefreshDevicesBtn" Style="{StaticResource HardwareButton}" Padding="10,7"
+                            ToolTip="สแกนหากล้องและไมค์ใหม่" Click="RefreshDevicesBtn_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="M 15.5 5.5 A 6 6 0 1 0 17 11 M 15.5 2.5 L 15.5 6 L 12 6"
+                                  Stroke="{StaticResource TextPrimary}" StrokeThickness="1.6"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="18" Height="16" Margin="0,0,5,0" />
+                            <TextBlock Text="รีเฟรช" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="NativeDriverBtn" Style="{StaticResource HardwareButton}" Margin="8,0,0,0"
+                            ToolTip="เปิดหน้าต่างตั้งค่า UVC มาตรฐานของไดรเวอร์ Windows โดยตรง"
+                            Click="NativeDriverBtn_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="M 3 5 L 17 5 M 7 2.5 L 7 7.5 M 3 11 L 17 11 M 13 8.5 L 13 13.5"
+                                  Stroke="{StaticResource AccentCyanHover}" StrokeThickness="1.6"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="19" Height="15" Margin="0,0,6,0" />
+                            <TextBlock Text="หน้าต่างไดรเวอร์ Windows" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+
+                <!-- Auto-Apply 50Hz on Startup -->
+                <CheckBox x:Name="StartupAutoCheck" Grid.Column="5" Style="{StaticResource ToggleCheckBox}"
+                          VerticalAlignment="Center"
+                          Checked="StartupAutoCheck_Changed" Unchecked="StartupAutoCheck_Changed"
+                          Content="ล็อกค่า 50Hz อัตโนมัติเมื่อเปิดเครื่อง" />
+            </Grid>
+        </Border>
+
+        <!-- MAIN WORKSPACE -->
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="14" />
+                <ColumnDefinition Width="420" />
+            </Grid.ColumnDefinitions>
+
+            <!-- LEFT STAGE: ANTI-FLICKER HERO + LIVE MONITOR + PRESETS -->
+            <Grid Grid.Column="0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="12" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="12" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- 1. ANTI-FLICKER (50Hz / 60Hz) PRIMARY STRIP -->
+                <Border Grid.Row="0" Background="{StaticResource BgPanel}" BorderBrush="{StaticResource BorderSubtle}"
+                        BorderThickness="1" CornerRadius="8" Padding="16,13">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="10" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <Grid Grid.Row="0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Path Data="M 9 1.5 L 3.5 9.5 L 8.5 9.5 L 7.5 16.5 L 13.5 8 L 8.5 8 Z"
+                                      Stroke="{StaticResource SignalGreen}" StrokeThickness="1.6" StrokeLineJoin="Round"
+                                      Width="17" Height="18" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                <TextBlock Text="ความถี่ไฟกันภาพลาย (PowerLine Anti-Flicker)"
+                                           FontSize="14" FontWeight="Bold" VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis" Margin="0,0,10,0" />
+                            </StackPanel>
+
+                            <Border x:Name="FreqStatusBadge" Grid.Column="1" Background="#0D3327" BorderBrush="#10B981"
+                                    BorderThickness="1" CornerRadius="5" Padding="10,3">
+                                <TextBlock x:Name="FreqStatusText" Text="รอตรวจสอบกล้อง..." FontSize="11.5"
+                                           FontWeight="SemiBold" Foreground="#6EE7B7" Typography.NumeralAlignment="Tabular" />
+                            </Border>
+                        </Grid>
+
+                        <Grid Grid.Row="2">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Column="0" Orientation="Horizontal">
+                                <RadioButton x:Name="Freq50Btn" GroupName="PowerFreq" Style="{StaticResource FreqSegmentButton}"
+                                             Click="Freq50Btn_Click">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Ellipse Width="7" Height="7" Fill="{StaticResource SignalGreen}" Margin="0,0,7,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="50 Hz (ไฟไทย · แก้ภาพลาย)" FontWeight="Bold" FontSize="13" />
+                                    </StackPanel>
+                                </RadioButton>
+
+                                <RadioButton x:Name="Freq60Btn" GroupName="PowerFreq" Style="{StaticResource FreqSegmentButton}"
+                                             Click="Freq60Btn_Click">
+                                    <TextBlock Text="60 Hz" FontWeight="SemiBold" FontSize="13" />
+                                </RadioButton>
+
+                                <RadioButton x:Name="FreqAutoBtn" GroupName="PowerFreq" Style="{StaticResource FreqSegmentButton}"
+                                             Click="FreqAutoBtn_Click">
+                                    <TextBlock Text="Auto" FontWeight="SemiBold" FontSize="13" />
+                                </RadioButton>
+
+                                <RadioButton x:Name="FreqOffBtn" GroupName="PowerFreq" Style="{StaticResource FreqSegmentButton}"
+                                             Click="FreqOffBtn_Click">
+                                    <TextBlock Text="ปิด (Off)" FontWeight="SemiBold" FontSize="13" />
+                                </RadioButton>
+                            </StackPanel>
+
+                            <Button x:Name="QuickAntiFlickerBtn" Grid.Column="2" Style="{StaticResource PrimaryButton}"
+                                    Padding="14,7" Click="QuickAntiFlickerBtn_Click"
+                                    ToolTip="ตั้งค่าเป็น 50Hz ทันทีและรีเฟรชสัญญาณลดเส้นลายบนภาพ">
+                                <TextBlock Text="กดแก้ภาพลายทันที (50 Hz)" FontSize="12.5" FontWeight="Bold" />
+                            </Button>
+                        </Grid>
+                    </Grid>
+                </Border>
+
+                <!-- 2. STUDIO LIVE MONITOR -->
+                <Border Grid.Row="2" Background="#0A0C10" BorderBrush="{StaticResource BorderSubtle}"
+                        BorderThickness="1" CornerRadius="8" ClipToBounds="True">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Viewport -->
+                        <Grid Grid.Row="0" Background="#090B0E">
+                            <Image x:Name="PreviewImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
+
+                            <!-- 3x3 Rule-of-Thirds Framing Grid -->
+                            <Grid x:Name="GridOverlay" Visibility="Collapsed" IsHitTestVisible="False">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Row="0" Grid.RowSpan="3" Grid.Column="1" BorderBrush="#35FFFFFF" BorderThickness="1,0,1,0" />
+                                <Border Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="3" BorderBrush="#35FFFFFF" BorderThickness="0,1,0,1" />
+                            </Grid>
+
+                            <!-- Idle State Overlay (When Preview is Off so Zoom/Teams can use Camera) -->
+                            <Border x:Name="PreviewIdleOverlay" Background="#E60C0F14" Padding="28">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="470">
+                                    <Border Width="52" Height="52" CornerRadius="26" Background="#161C26"
+                                            BorderBrush="{StaticResource BorderStrong}" BorderThickness="1"
+                                            HorizontalAlignment="Center" Margin="0,0,0,14">
+                                        <Path Data="M 4 8.5 C 4 7.1 5.1 6 6.5 6 L 14.5 6 C 15.9 6 17 7.1 17 8.5 L 17 15.5 C 17 16.9 15.9 18 14.5 18 L 6.5 18 C 5.1 18 4 16.9 4 15.5 Z M 17 10.2 L 21.5 7.5 L 21.5 16.5 L 17 13.8"
+                                              Stroke="{StaticResource TextSecondary}" StrokeThickness="1.7"
+                                              StrokeLineJoin="Round" Width="25" Height="24"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <TextBlock x:Name="IdleCameraTitle" Text="โหมดควบคุมโดยไม่แย่งกล้อง (พร้อมใช้ร่วมกับ Zoom / Teams)"
+                                               FontSize="15" FontWeight="Bold" Foreground="{StaticResource TextPrimary}"
+                                               TextAlignment="Center" Margin="0,0,0,6" />
+                                    <TextBlock Text="คุณสามารถกดปรับค่า 50Hz, หันซ้าย-ขวา, ซูม และปรับแสงได้ทันทีแม้กำลังประชุมอยู่ หากต้องการดูภาพสดในหน้านี้เพื่อทดสอบว่าภาพหายลายแล้ว ให้กดปุ่มด้านล่าง"
+                                               FontSize="12.5" Foreground="{StaticResource TextSecondary}"
+                                               TextWrapping="Wrap" TextAlignment="Center" LineHeight="19" Margin="0,0,0,16" />
+                                    <Button Style="{StaticResource PrimaryButton}" HorizontalAlignment="Center"
+                                            Padding="18,9" Click="TogglePreviewBtn_Click">
+                                        <TextBlock Text="เปิดภาพสดทดสอบกล้อง (Live Preview)" FontSize="13" FontWeight="Bold" />
+                                    </Button>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <!-- Monitor Bottom Toolbar -->
+                        <Border Grid.Row="1" Background="{StaticResource BgPanel}" BorderBrush="{StaticResource BorderSubtle}"
+                                BorderThickness="0,1,0,0" Padding="14,9">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="14" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <Button x:Name="TogglePreviewBtn" Grid.Column="0" Style="{StaticResource HardwareButton}"
+                                        Click="TogglePreviewBtn_Click">
+                                    <TextBlock x:Name="TogglePreviewBtnText" Text="เปิดภาพสดทดสอบ" />
+                                </Button>
+
+                                <TextBlock x:Name="ResolutionText" Grid.Column="2" Text="สถานะสตรีม: ปล่อยกล้องว่างสำหรับแอปประชุม"
+                                           FontSize="12" Foreground="{StaticResource TextSecondary}"
+                                           VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" />
+
+                                <CheckBox x:Name="GridToggleCheck" Grid.Column="4" Style="{StaticResource ToggleCheckBox}"
+                                          Content="ตารางจัดเฟรม 3×3" VerticalAlignment="Center"
+                                          Checked="GridToggleCheck_Changed" Unchecked="GridToggleCheck_Changed" />
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </Border>
+
+                <!-- 3. CONFERENCE ROOM PRESETS (1-5) -->
+                <Border Grid.Row="4" Background="{StaticResource BgPanel}" BorderBrush="{StaticResource BorderSubtle}"
+                        BorderThickness="1" CornerRadius="8" Padding="14,11">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="9" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <Grid Grid.Row="0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="190" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <TextBlock Grid.Column="0" Text="พรีเซ็ตมุมกล้องและค่าแสงประจำห้องประชุม (กดเพื่อเรียกใช้)"
+                                       FontSize="13" FontWeight="Bold" VerticalAlignment="Center" />
+
+                            <TextBox x:Name="PresetNameBox" Grid.Column="1" Background="{StaticResource BgInput}"
+                                     Foreground="{StaticResource TextPrimary}" BorderBrush="{StaticResource BorderSubtle}"
+                                     BorderThickness="1" Padding="8,5" FontSize="12" VerticalContentAlignment="Center"
+                                     ToolTip="ตั้งชื่อพรีเซ็ตช่องที่เลือก" />
+
+                            <Button x:Name="SavePresetBtn" Grid.Column="3" Style="{StaticResource HardwareButton}"
+                                    Padding="12,5" Click="SavePresetBtn_Click"
+                                    ToolTip="บันทึกมุมกล้อง PTZ + ค่าแสง + 50Hz ปัจจุบันลงในช่องที่เลือก">
+                                <TextBlock Text="บันทึกทับช่องนี้" FontSize="12" />
+                            </Button>
+                        </Grid>
+
+                        <UniformGrid Grid.Row="2" Columns="5" Rows="1">
+                            <Button x:Name="PresetBtn1" Style="{StaticResource HardwareButton}" Margin="0,0,6,0" Tag="1" Click="PresetBtn_Click" />
+                            <Button x:Name="PresetBtn2" Style="{StaticResource HardwareButton}" Margin="0,0,6,0" Tag="2" Click="PresetBtn_Click" />
+                            <Button x:Name="PresetBtn3" Style="{StaticResource HardwareButton}" Margin="0,0,6,0" Tag="3" Click="PresetBtn_Click" />
+                            <Button x:Name="PresetBtn4" Style="{StaticResource HardwareButton}" Margin="0,0,6,0" Tag="4" Click="PresetBtn_Click" />
+                            <Button x:Name="PresetBtn5" Style="{StaticResource HardwareButton}" Margin="0" Tag="5" Click="PresetBtn_Click" />
+                        </UniformGrid>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- RIGHT HARDWARE RACK: PTZ / IMAGE SLIDERS + SPEAKERPHONE AUDIO -->
+            <Grid Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="12" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- UPPER RACK: PTZ & IMAGE ADJUSTMENTS -->
+                <Border Grid.Row="0" Background="{StaticResource BgPanel}" BorderBrush="{StaticResource BorderSubtle}"
+                        BorderThickness="1" CornerRadius="8" Padding="15,12">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="12" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Rack Mode Tabs -->
+                        <Border Grid.Row="0" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="0,0,0,1">
+                            <StackPanel Orientation="Horizontal">
+                                <RadioButton x:Name="TabPtzBtn" GroupName="RackTabs" Style="{StaticResource RackTabButton}"
+                                             IsChecked="True" Checked="RackTab_Changed" Content="ควบคุมมุมกล้อง (PTZ)" />
+                                <RadioButton x:Name="TabImageBtn" GroupName="RackTabs" Style="{StaticResource RackTabButton}"
+                                             Checked="RackTab_Changed" Content="ปรับแสง &amp; ชัตเตอร์แก้ไฟ LED" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- PANEL A: PTZ CONTROLS -->
+                        <ScrollViewer x:Name="PtzPanel" Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                            <StackPanel>
+                                <!-- D-Pad -->
+                                <TextBlock Text="บังคับทิศทางหน้ากล้อง (Pan / Tilt)" FontSize="12.5" FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextSecondary}" Margin="0,0,0,10" />
+
+                                <Grid Width="178" Height="156" HorizontalAlignment="Center" Margin="0,0,0,14">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="*" />
+                                        <RowDefinition Height="*" />
+                                        <RowDefinition Height="*" />
+                                    </Grid.RowDefinitions>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <Button x:Name="TiltUpBtn" Grid.Row="0" Grid.Column="1" Margin="3" Style="{StaticResource HardwareButton}"
+                                            Click="TiltUpBtn_Click" ToolTip="เงยกล้องขึ้น">
+                                        <Path Data="M 2 9 L 8 3 L 14 9" Stroke="{StaticResource TextPrimary}" StrokeThickness="2"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="16" Height="12" />
+                                    </Button>
+
+                                    <Button x:Name="PanLeftBtn" Grid.Row="1" Grid.Column="0" Margin="3" Style="{StaticResource HardwareButton}"
+                                            Click="PanLeftBtn_Click" ToolTip="หันกล้องไปทางซ้าย">
+                                        <Path Data="M 9 2 L 3 8 L 9 14" Stroke="{StaticResource TextPrimary}" StrokeThickness="2"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="12" Height="16" />
+                                    </Button>
+
+                                    <Button x:Name="PtzHomeBtn" Grid.Row="1" Grid.Column="1" Margin="3" Padding="2" Style="{StaticResource HardwareButton}"
+                                            Click="PtzHomeBtn_Click" ToolTip="รีเซ็ตกล้องกลับตำแหน่งตรงกลาง (Home)">
+                                        <TextBlock Text="HOME" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentCyanHover}" />
+                                    </Button>
+
+                                    <Button x:Name="PanRightBtn" Grid.Row="1" Grid.Column="2" Margin="3" Style="{StaticResource HardwareButton}"
+                                            Click="PanRightBtn_Click" ToolTip="หันกล้องไปทางขวา">
+                                        <Path Data="M 3 2 L 9 8 L 3 14" Stroke="{StaticResource TextPrimary}" StrokeThickness="2"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="12" Height="16" />
+                                    </Button>
+
+                                    <Button x:Name="TiltDownBtn" Grid.Row="2" Grid.Column="1" Margin="3" Style="{StaticResource HardwareButton}"
+                                            Click="TiltDownBtn_Click" ToolTip="ก้มกล้องลง">
+                                        <Path Data="M 2 3 L 8 9 L 14 3" Stroke="{StaticResource TextPrimary}" StrokeThickness="2"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="16" Height="12" />
+                                    </Button>
+                                </Grid>
+
+                                <!-- Zoom -->
+                                <Grid Margin="0,4,0,2">
+                                    <TextBlock Text="ซูมเลนส์ (Zoom 10x)" FontSize="12.5" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="ZoomValText" Text="-" HorizontalAlignment="Right" FontSize="12"
+                                               Foreground="{StaticResource AccentCyanHover}" Typography.NumeralAlignment="Tabular" />
+                                </Grid>
+                                <Grid Margin="0,0,0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="32" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="32" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="ZoomOutBtn" Grid.Column="0" Style="{StaticResource HardwareButton}" Padding="0,4" Content="−" Click="ZoomOutBtn_Click" />
+                                    <Slider x:Name="ZoomSlider" Grid.Column="1" Margin="8,0" Style="{StaticResource StudioSlider}" ValueChanged="ZoomSlider_ValueChanged" />
+                                    <Button x:Name="ZoomInBtn" Grid.Column="2" Style="{StaticResource HardwareButton}" Padding="0,4" Content="+" Click="ZoomInBtn_Click" />
+                                </Grid>
+
+                                <!-- Pan Fine Slider -->
+                                <Grid Margin="0,2,0,2">
+                                    <TextBlock Text="ตำแหน่งหันซ้าย-ขวา (Pan)" FontSize="12" Foreground="{StaticResource TextSecondary}" />
+                                    <TextBlock x:Name="PanValText" Text="-" HorizontalAlignment="Right" FontSize="12"
+                                               Foreground="{StaticResource TextSecondary}" Typography.NumeralAlignment="Tabular" />
+                                </Grid>
+                                <Slider x:Name="PanSlider" Margin="0,0,0,10" Style="{StaticResource StudioSlider}" ValueChanged="PanSlider_ValueChanged" />
+
+                                <!-- Tilt Fine Slider -->
+                                <Grid Margin="0,2,0,2">
+                                    <TextBlock Text="ตำแหน่งก้ม-เงย (Tilt)" FontSize="12" Foreground="{StaticResource TextSecondary}" />
+                                    <TextBlock x:Name="TiltValText" Text="-" HorizontalAlignment="Right" FontSize="12"
+                                               Foreground="{StaticResource TextSecondary}" Typography.NumeralAlignment="Tabular" />
+                                </Grid>
+                                <Slider x:Name="TiltSlider" Margin="0,0,0,12" Style="{StaticResource StudioSlider}" ValueChanged="TiltSlider_ValueChanged" />
+
+                                <!-- Focus -->
+                                <Grid Margin="0,2,0,4">
+                                    <TextBlock Text="ความคมชัดระยะโฟกัส (Focus)" FontSize="12" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <TextBlock x:Name="FocusValText" Text="-" FontSize="12" Margin="0,0,10,0" VerticalAlignment="Center"
+                                                   Foreground="{StaticResource TextSecondary}" Typography.NumeralAlignment="Tabular" />
+                                        <CheckBox x:Name="FocusAutoCheck" Style="{StaticResource ToggleCheckBox}" Content="Auto"
+                                                  Checked="FocusAutoCheck_Changed" Unchecked="FocusAutoCheck_Changed" />
+                                    </StackPanel>
+                                </Grid>
+                                <Slider x:Name="FocusSlider" Style="{StaticResource StudioSlider}" ValueChanged="FocusSlider_ValueChanged" />
+                            </StackPanel>
+                        </ScrollViewer>
+
+                        <!-- PANEL B: IMAGE & ANTI-BANDING SHUTTER -->
+                        <ScrollViewer x:Name="ImagePanel" Grid.Row="2" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Padding="0,0,4,0">
+                            <StackPanel>
+                                <!-- Exposure / Shutter Anti-Banding -->
+                                <Border Background="#131923" BorderBrush="#283548" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,12">
+                                    <StackPanel>
+                                        <Grid Margin="0,0,0,4">
+                                            <TextBlock Text="ความเร็วชัตเตอร์ (Exposure)" FontSize="12.5" FontWeight="Bold" VerticalAlignment="Center" />
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                                <TextBlock x:Name="ExposureValText" Text="-" FontSize="12" Margin="0,0,10,0" VerticalAlignment="Center"
+                                                           Foreground="{StaticResource AccentCyanHover}" Typography.NumeralAlignment="Tabular" />
+                                                <CheckBox x:Name="ExposureAutoCheck" Style="{StaticResource ToggleCheckBox}" Content="Auto"
+                                                          Checked="ExposureAutoCheck_Changed" Unchecked="ExposureAutoCheck_Changed" />
+                                            </StackPanel>
+                                        </Grid>
+                                        <Slider x:Name="ExposureSlider" Style="{StaticResource StudioSlider}" ValueChanged="ExposureSlider_ValueChanged" />
+                                        <TextBlock Text="ทิป: หากตั้ง 50Hz แล้วไฟหลอด LED บางรุ่นยังเป็นคลื่น ให้ปิด Auto แล้วเลื่อนชัตเตอร์ทีละขั้นจนคลื่นนิ่งสนิท"
+                                                   FontSize="11" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Brightness -->
+                                <Grid Margin="0,0,0,2">
+                                    <TextBlock Text="ความสว่าง (Brightness)" FontSize="12" />
+                                    <TextBlock x:Name="BrightnessValText" Text="-" HorizontalAlignment="Right" FontSize="12" Foreground="{StaticResource TextSecondary}" Typography.NumeralAlignment="Tabular" />
+                                </Grid>
+                                <Slider x:Name="BrightnessSlider" Margin="0,0,0,9" Style="{StaticResource StudioSlider}" ValueChanged="BrightnessSlider_ValueChanged" />
+
+                                <!-- Contrast -->
+                                <Grid Margin="0,0,0,2">
+                                    <TextBlock Text="คอนทราสต์ (Contrast)" FontSize="12" />
+                                    <TextBlock x:Name="ContrastValText" Text="-" HorizontalAlignment="Right" FontSize="12" Foreground="{StaticResource TextSecondary}" Typography.NumeralAlignment="Tabular" />
+                                </Grid>
+                                <Slider x:Name="ContrastSlider" Margin="0,0,0,9" Style="{StaticResource StudioSlider}" ValueChanged="ContrastSlider_ValueChanged" />
+
+                                <!-- White Balance -->
+                                <Grid Margin="0,0,0,3">
+                                    <TextBlock Text="สมดุลแสงขาว (White Balance)" FontSize="12" VerticalAlignment="Center" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <TextBlock x:Name="WbValText" Text="-" FontSize="12" Margin="0,0,10,0" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}" Typography.NumeralAlignment="Tabular" />
+                                        <CheckBox x:Name="WbAutoCheck" Style="{StaticResource ToggleCheckBox}" Content="Auto" Checked="WbAutoCheck_Changed" Unchecked="WbAutoCheck_Changed" />
+                                    </StackPanel>
+                                </Grid>
+                                <Slider x:Name="WbSlider" Margin="0,0,0,9" Style="{StaticResource StudioSlider}" ValueChanged="WbSlider_ValueChanged" />
+
+                                <!-- Gain -->
+                                <Grid Margin="0,0,0,2">
+                                    <TextBlock Text="ขยายความไวแสง (Gain)" FontSize="12" />
+                                    <TextBlock x:Name="GainValText" Text="-" HorizontalAlignment="Right" FontSize="12" Foreground="{StaticResource TextSecondary}" Typography.NumeralAlignment="Tabular" />
+                                </Grid>
+                                <Slider x:Name="GainSlider" Margin="0,0,0,9" Style="{StaticResource StudioSlider}" ValueChanged="GainSlider_ValueChanged" />
+
+                                <!-- Saturation -->
+                                <Grid Margin="0,0,0,2">
+                                    <TextBlock Text="ความอิ่มสี (Saturation)" FontSize="12" />
+                                    <TextBlock x:Name="SaturationValText" Text="-" HorizontalAlignment="Right" FontSize="12" Foreground="{StaticResource TextSecondary}" Typography.NumeralAlignment="Tabular" />
+                                </Grid>
+                                <Slider x:Name="SaturationSlider" Margin="0,0,0,9" Style="{StaticResource StudioSlider}" ValueChanged="SaturationSlider_ValueChanged" />
+
+                                <!-- Sharpness -->
+                                <Grid Margin="0,0,0,2">
+                                    <TextBlock Text="ความคมชัดขอบภาพ (Sharpness)" FontSize="12" />
+                                    <TextBlock x:Name="SharpnessValText" Text="-" HorizontalAlignment="Right" FontSize="12" Foreground="{StaticResource TextSecondary}" Typography.NumeralAlignment="Tabular" />
+                                </Grid>
+                                <Slider x:Name="SharpnessSlider" Margin="0,0,0,9" Style="{StaticResource StudioSlider}" ValueChanged="SharpnessSlider_ValueChanged" />
+
+                                <!-- Backlight -->
+                                <Grid Margin="0,0,0,2">
+                                    <TextBlock Text="ชดเชยแสงย้อนหน้าต่าง (Backlight)" FontSize="12" />
+                                    <TextBlock x:Name="BacklightValText" Text="-" HorizontalAlignment="Right" FontSize="12" Foreground="{StaticResource TextSecondary}" Typography.NumeralAlignment="Tabular" />
+                                </Grid>
+                                <Slider x:Name="BacklightSlider" Margin="0,0,0,12" Style="{StaticResource StudioSlider}" ValueChanged="BacklightSlider_ValueChanged" />
+
+                                <Button x:Name="ResetDefaultsBtn" Style="{StaticResource HardwareButton}" HorizontalAlignment="Stretch"
+                                        Click="ResetDefaultsBtn_Click" Content="คืนค่าแสงมาตรฐานโรงงาน (+ คงค่า 50Hz)" />
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+
+                <!-- LOWER RACK: LOGI GROUP SPEAKERPHONE (MIC & SPEAKER) -->
+                <Border Grid.Row="2" Background="{StaticResource BgPanel}" BorderBrush="{StaticResource BorderSubtle}"
+                        BorderThickness="1" CornerRadius="8" Padding="15,12">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,9">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
+                                <Path Data="M 8 2 C 6.3 2 5 3.3 5 5 L 5 9 C 5 10.7 6.3 12 8 12 C 9.7 12 11 10.7 11 9 L 11 5 C 11 3.3 9.7 2 8 2 Z M 2.5 8.5 C 2.5 11.5 5 14 8 14 C 11 14 13.5 11.5 13.5 8.5 M 8 14 L 8 17"
+                                      Stroke="{StaticResource SignalGreen}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                      Width="16" Height="18" Margin="0,0,7,0" />
+                                <TextBlock Text="ไมค์และลำโพงห้องประชุม (Speakerphone)" FontSize="13" FontWeight="Bold"
+                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            </StackPanel>
+
+                            <Button x:Name="TestChimeBtn" Grid.Column="1" Style="{StaticResource HardwareButton}"
+                                    Padding="10,4" Click="TestChimeBtn_Click">
+                                <TextBlock Text="ทดสอบลำโพง" FontSize="11.5" />
+                            </Button>
+                        </Grid>
+
+                        <!-- Microphone Control -->
+                        <ComboBox x:Name="MicCombo" Style="{StaticResource DarkComboBox}" Height="31" FontSize="12"
+                                  SelectionChanged="MicCombo_SelectionChanged" Margin="0,0,0,7" />
+
+                        <!-- Live Mic VU Meter -->
+                        <Grid Margin="0,0,0,7">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="42" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="สัญญาณไมค์" FontSize="11.5" Foreground="{StaticResource TextSecondary}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                            <Border Grid.Column="1" Height="8" CornerRadius="4" Background="#12161D" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" ClipToBounds="True">
+                                <Border x:Name="MicMeterFill" HorizontalAlignment="Left" Width="0" Background="{StaticResource SignalGreen}" CornerRadius="3" />
+                            </Border>
+                            <TextBlock x:Name="MicVolText" Grid.Column="2" Text="100%" FontSize="11.5" HorizontalAlignment="Right"
+                                       Foreground="{StaticResource TextSecondary}" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" />
+                        </Grid>
+
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="88" />
+                            </Grid.ColumnDefinitions>
+                            <Slider x:Name="MicVolSlider" Grid.Column="0" Minimum="0" Maximum="100" Style="{StaticResource StudioSlider}" ValueChanged="MicVolSlider_ValueChanged" />
+                            <Button x:Name="MicMuteBtn" Grid.Column="2" Style="{StaticResource HardwareButton}" Padding="8,4" Click="MicMuteBtn_Click" Content="ปิดไมค์" />
+                        </Grid>
+
+                        <!-- Speaker Control -->
+                        <ComboBox x:Name="SpeakerCombo" Style="{StaticResource DarkComboBox}" Height="31" FontSize="12"
+                                  SelectionChanged="SpeakerCombo_SelectionChanged" Margin="0,0,0,7" />
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="42" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="88" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="ระดับลำโพง" FontSize="11.5" Foreground="{StaticResource TextSecondary}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                            <Slider x:Name="SpeakerVolSlider" Grid.Column="1" Minimum="0" Maximum="100" Style="{StaticResource StudioSlider}" ValueChanged="SpeakerVolSlider_ValueChanged" />
+                            <TextBlock x:Name="SpeakerVolText" Grid.Column="2" Text="100%" FontSize="11.5" HorizontalAlignment="Right"
+                                       Foreground="{StaticResource TextSecondary}" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" />
+                            <Button x:Name="SpeakerMuteBtn" Grid.Column="4" Style="{StaticResource HardwareButton}" Padding="8,4" Click="SpeakerMuteBtn_Click" Content="ปิดเสียง" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Grid>
+
+        <!-- BOTTOM TELEMETRY BAR -->
+        <Border Grid.Row="4" Background="{StaticResource BgPanel}" BorderBrush="{StaticResource BorderSubtle}"
+                BorderThickness="1" CornerRadius="6" Padding="12,6">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Ellipse x:Name="StatusDot" Grid.Column="0" Width="8" Height="8" Fill="{StaticResource SignalGreen}"
+                         VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBlock x:Name="StatusBarText" Grid.Column="1" Text="พร้อมทำงาน" FontSize="12"
+                           Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Column="2" Text="UVC DirectShow + KS Anti-Flicker · ไม่ต้องลงไดรเวอร์เสริม"
+                           FontSize="11.5" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
