@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows;
 using LogiGroupManager.Interop;
 using LogiGroupManager.Services;
@@ -8,8 +9,20 @@ namespace LogiGroupManager;
 
 public partial class App : Application
 {
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern int SetCurrentProcessExplicitAppUserModelID(string AppID);
+
     protected override void OnStartup(StartupEventArgs e)
     {
+        try
+        {
+            SetCurrentProcessExplicitAppUserModelID("LogiGroup.StudioConsole.Utility.v2");
+        }
+        catch
+        {
+            // Ignore on legacy OS
+        }
+
         base.OnStartup(e);
 
         if (e.Args.Length > 0)
@@ -77,24 +90,24 @@ public partial class App : Application
             Top = -3000
         };
         win.Show();
-        win.Measure(new Size(1220, 790));
-        win.Arrange(new Rect(0, 0, 1220, 790));
+        win.Measure(new Size(1200, 772));
+        win.Arrange(new Rect(0, 0, 1200, 772));
         win.UpdateLayout();
 
         if (win.Content is FrameworkElement root)
         {
-            root.Measure(new Size(1204, 750));
-            root.Arrange(new Rect(0, 0, 1204, 750));
+            root.Measure(new Size(1184, 734));
+            root.Arrange(new Rect(0, 0, 1184, 734));
             root.UpdateLayout();
 
             var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(
-                1204, 750, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                1184, 734, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
             var dv = new System.Windows.Media.DrawingVisual();
             using (var dc = dv.RenderOpen())
             {
-                dc.DrawRectangle(win.Background, null, new Rect(0, 0, 1204, 750));
+                dc.DrawRectangle(win.Background, null, new Rect(0, 0, 1184, 734));
                 var vb = new System.Windows.Media.VisualBrush(root);
-                dc.DrawRectangle(vb, null, new Rect(0, 0, 1204, 750));
+                dc.DrawRectangle(vb, null, new Rect(0, 0, 1184, 734));
             }
             rtb.Render(dv);
 

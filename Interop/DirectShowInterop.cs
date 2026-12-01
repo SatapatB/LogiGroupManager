@@ -29,7 +29,10 @@ public enum CameraControlProperty
     Zoom = 3,
     Exposure = 4,
     Iris = 5,
-    Focus = 6
+    Focus = 6,
+    PanRelative = 10,   // KSPROPERTY_CAMERACONTROL_PAN_RELATIVE
+    TiltRelative = 11,  // KSPROPERTY_CAMERACONTROL_TILT_RELATIVE
+    ZoomRelative = 13   // KSPROPERTY_CAMERACONTROL_ZOOM_RELATIVE
 }
 
 [Flags]
@@ -37,7 +40,8 @@ public enum ControlFlags
 {
     None = 0,
     Auto = 0x0001,
-    Manual = 0x0002
+    Manual = 0x0002,
+    Relative = 0x0010   // KSPROPERTY_CAMERACONTROL_FLAGS_RELATIVE
 }
 
 public enum PowerLineFreqValue
@@ -86,12 +90,14 @@ internal static class DsGuids
 
     public static readonly Guid IID_IBaseFilter = new("56A86895-0AD4-11CE-B03A-0020AF0BA770");
     public static readonly Guid IID_IPropertyBag = new("55272A00-42CB-11CE-8135-00AA004BB851");
+    public static readonly Guid IID_IAMStreamConfig = new("C6E13340-30AC-11D0-A18C-00A0C9118956");
     public static readonly Guid IID_IAMVideoProcAmp = new("C6E13360-30AC-11D0-A18C-00A0C9118956");
     public static readonly Guid IID_IAMCameraControl = new("C6E13370-30AC-11D0-A18C-00A0C9118956");
     public static readonly Guid IID_IKsControl = new("28F54685-06FD-11D2-B27A-00A0C9223196");
 
-    // Kernel Streaming Property Set for VideoProcAmp
+    // Kernel Streaming Property Sets
     public static readonly Guid PROPSETID_VIDCAP_VIDEOPROCAMP = new("C6E13360-30AC-11D0-A18C-00A0C9118956");
+    public static readonly Guid PROPSETID_VIDCAP_CAMERACONTROL = new("C6E13370-30AC-11D0-A18C-00A0C9118956");
     public static readonly Guid KSNODETYPE_VIDEO_PROCESSING = new("DFF229E5-F70F-11D0-B917-00A0C9223196");
 
     public static readonly Guid PIN_CATEGORY_PREVIEW = new("FB6C4282-0353-11D1-905F-0000C0CC16BA");
@@ -142,6 +148,15 @@ internal interface IBaseFilter
     [PreserveSig] int QueryFilterInfo(out FilterInfo pInfo);
     [PreserveSig] int JoinFilterGraph(IGraphBuilder? pGraph, [In, MarshalAs(UnmanagedType.LPWStr)] string? pName);
     [PreserveSig] int QueryVendorInfo([MarshalAs(UnmanagedType.LPWStr)] out string pVendorInfo);
+}
+
+[ComImport, Guid("C6E13340-30AC-11D0-A18C-00A0C9118956"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IAMStreamConfig
+{
+    [PreserveSig] int SetFormat([In, MarshalAs(UnmanagedType.LPStruct)] AMMediaType pmt);
+    [PreserveSig] int GetFormat([Out] out IntPtr ppmt);
+    [PreserveSig] int GetNumberOfCapabilities(out int piCount, out int piSize);
+    [PreserveSig] int GetStreamCaps(int iIndex, out IntPtr ppmt, IntPtr pSCC);
 }
 
 [ComImport, Guid("C6E13360-30AC-11D0-A18C-00A0C9118956"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -1045,6 +1060,71 @@ public sealed class DirectShowCameraController : IDisposable, ISampleGrabberCB
         return ctrl.Set((int)prop, value, (int)flag) == 0;
     }
 
+    public bool SupportsRelativePan()
+    {
+        if (_captureFilter is IAMCameraControl ctrl &&
+            ctrl.GetRange((int)CameraControlProperty.PanRelative, out _, out _, out _, out _, out _) == 0)
+        {
+            return true;
+        }
+        if (_captureFilter is IKsPropertySet ks &&
+            ks.QuerySupported(DsGuids.PROPSETID_VIDCAP_CAMERACONTROL, (int)CameraControlProperty.PanRelative, out int sup) == 0 &&
+            (sup & KSPROPERTY_SUPPORT_SET) != 0)
+        {
+            return true;
+        }
+        return false;
+    }
+
+    public bool SupportsRelativeTilt()
+    {
+        if (_captureFilter is IAMCameraControl ctrl &&
+            ctrl.GetRange((int)CameraControlProperty.TiltRelative, out _, out _, out _, out _, out _) == 0)
+        {
+            return true;
+        }
+        if (_captureFilter is IKsPropertySet ks &&
+            ks.QuerySupported(DsGuids.PROPSETID_VIDCAP_CAMERACONTROL, (int)CameraControlProperty.TiltRelative, out int sup) == 0 &&
+            (sup & KSPROPERTY_SUPPORT_SET) != 0)
+        {
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Drives UVC Relative Pan motor (-1 = Left, 0 = Stop, +1 = Right).
+    /// </summary>
+    public bool SetRelativePan(int direction)
+    {
+        if (_captureFilter is not IAMCameraControl ctrl) return false;
+        int val = Math.Max(-1, Math.Min(1, direction));
+        int hr = ctrl.Set((int)CameraControlProperty.PanRelative, val, (int)ControlFlags.Relative);
+        if (hr != 0)
+            hr = ctrl.Set((int)CameraControlProperty.PanRelative, val, (int)(ControlFlags.Relative | ControlFlags.Manual));
+        return hr == 0;
+    }
+
+    /// <summary>
+    /// Drives UVC Relative Tilt motor (+1 = Up, 0 = Stop, -1 = Down).
+    /// </summary>
+    public bool SetRelativeTilt(int direction)
+    {
+        if (_captureFilter is not IAMCameraControl ctrl) return false;
+        int val = Math.Max(-1, Math.Min(1, direction));
+        int hr = ctrl.Set((int)CameraControlProperty.TiltRelative, val, (int)ControlFlags.Relative);
+        if (hr != 0)
+            hr = ctrl.Set((int)CameraControlProperty.TiltRelative, val, (int)(ControlFlags.Relative | ControlFlags.Manual));
+        return hr == 0;
+    }
+
+    public void StopAllRelativeMotors()
+    {
+        if (_captureFilter is not IAMCameraControl ctrl) return;
+        try { ctrl.Set((int)CameraControlProperty.PanRelative, 0, (int)ControlFlags.Relative); } catch { }
+        try { ctrl.Set((int)CameraControlProperty.TiltRelative, 0, (int)ControlFlags.Relative); } catch { }
+    }
+
     #endregion
 
     #region Native Windows Driver Property Dialog (OleCreatePropertyFrame)
@@ -1130,6 +1210,8 @@ public sealed class DirectShowCameraController : IDisposable, ISampleGrabberCB
             _graphBuilder.AddFilter(_captureFilter, "Video Capture");
             _graphBuilder.AddFilter(_grabberFilter, "Sample Grabber");
             _graphBuilder.AddFilter(_nullRenderer, "Null Renderer");
+
+            TrySelectWidescreenHdFormat(_captureGraph, _captureFilter);
 
             var mt = new AMMediaType
             {
@@ -1234,8 +1316,117 @@ public sealed class DirectShowCameraController : IDisposable, ISampleGrabberCB
 
     #endregion
 
+    private static void TrySelectWidescreenHdFormat(ICaptureGraphBuilder2 cgb, IBaseFilter captureFilter)
+    {
+        Guid iidSc = DsGuids.IID_IAMStreamConfig;
+        Guid catCapture = DsGuids.PIN_CATEGORY_CAPTURE;
+        Guid mediaVideo = DsGuids.MEDIATYPE_Video;
+
+        IntPtr pCat = Marshal.AllocHGlobal(Marshal.SizeOf<Guid>());
+        IntPtr pMed = Marshal.AllocHGlobal(Marshal.SizeOf<Guid>());
+        try
+        {
+            Marshal.StructureToPtr(catCapture, pCat, false);
+            Marshal.StructureToPtr(mediaVideo, pMed, false);
+
+            if (cgb.FindInterface(pCat, pMed, captureFilter, ref iidSc, out object scObj) != 0 ||
+                scObj is not IAMStreamConfig streamCfg)
+            {
+                return;
+            }
+
+            try
+            {
+                if (streamCfg.GetNumberOfCapabilities(out int count, out int capSize) != 0 || count <= 0 || capSize <= 0)
+                    return;
+
+                IntPtr sccBuf = Marshal.AllocHGlobal(capSize);
+                IntPtr bestMtPtr = IntPtr.Zero;
+                int bestScore = -1;
+
+                try
+                {
+                    for (int i = 0; i < count; i++)
+                    {
+                        if (streamCfg.GetStreamCaps(i, out IntPtr pmt, sccBuf) != 0 || pmt == IntPtr.Zero)
+                            continue;
+
+                        var candidate = Marshal.PtrToStructure<AMMediaType>(pmt);
+                        int score = -1;
+                        if (candidate != null &&
+                            candidate.formatType == DsGuids.FORMAT_VideoInfo &&
+                            candidate.formatPtr != IntPtr.Zero)
+                        {
+                            var vih = Marshal.PtrToStructure<VIDEOINFOHEADER>(candidate.formatPtr);
+                            int w = vih.BmiHeader.biWidth;
+                            int h = Math.Abs(vih.BmiHeader.biHeight);
+                            bool is30Fps = vih.AvgTimePerFrame <= 420000; // >= ~24fps
+
+                            // Prefer 1280x720 16:9 @30fps for fast, crisp conference preview, then 1920x1080, then 960x540
+                            if (w == 1280 && h == 720) score = is30Fps ? 100 : 85;
+                            else if (w == 1920 && h == 1080) score = is30Fps ? 90 : 70;
+                            else if (w == 960 && h == 540) score = 80;
+                            else if (w * 9 == h * 16 && w >= 640) score = 75;
+                        }
+
+                        if (score > bestScore)
+                        {
+                            if (bestMtPtr != IntPtr.Zero) FreeMediaTypePointer(bestMtPtr);
+                            bestMtPtr = pmt;
+                            bestScore = score;
+                        }
+                        else
+                        {
+                            FreeMediaTypePointer(pmt);
+                        }
+                    }
+
+                    if (bestMtPtr != IntPtr.Zero)
+                    {
+                        var chosen = Marshal.PtrToStructure<AMMediaType>(bestMtPtr);
+                        if (chosen != null)
+                        {
+                            streamCfg.SetFormat(chosen);
+                        }
+                        FreeMediaTypePointer(bestMtPtr);
+                    }
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(sccBuf);
+                }
+            }
+            finally
+            {
+                Marshal.ReleaseComObject(streamCfg);
+            }
+        }
+        catch
+        {
+            // Keep default stream format if negotiation fails
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(pCat);
+            Marshal.FreeHGlobal(pMed);
+        }
+    }
+
+    private static void FreeMediaTypePointer(IntPtr pmt)
+    {
+        if (pmt == IntPtr.Zero) return;
+        var mt = Marshal.PtrToStructure<AMMediaType>(pmt);
+        if (mt != null)
+        {
+            if (mt.formatPtr != IntPtr.Zero) Marshal.FreeCoTaskMem(mt.formatPtr);
+            if (mt.unkPtr != IntPtr.Zero) Marshal.Release(mt.unkPtr);
+        }
+        Marshal.FreeCoTaskMem(pmt);
+    }
+
     private void ReleaseFilter()
     {
+        StopAllRelativeMotors();
         if (_captureFilter != null)
         {
             try { Marshal.ReleaseComObject(_captureFilter); } catch { }

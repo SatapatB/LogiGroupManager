@@ -20,6 +20,8 @@ public sealed class CameraPreset
 
     [DataMember] public int? Pan { get; set; }
     [DataMember] public int? Tilt { get; set; }
+    [DataMember] public int? RelPanMs { get; set; }
+    [DataMember] public int? RelTiltMs { get; set; }
     [DataMember] public int? Zoom { get; set; }
     [DataMember] public int? Focus { get; set; }
     [DataMember] public bool FocusAuto { get; set; } = true;

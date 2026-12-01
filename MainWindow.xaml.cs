@@ -1,12 +1,18 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Resources;
 using System.Windows.Threading;
 using LogiGroupManager.Interop;
 using LogiGroupManager.Services;
@@ -15,15 +21,47 @@ namespace LogiGroupManager;
 
 public partial class MainWindow : Window
 {
+    private const int WM_SETICON = 0x0080;
+    private static readonly IntPtr ICON_SMALL = new(0);
+    private static readonly IntPtr ICON_BIG = new(1);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyIcon(IntPtr hIcon);
+
+    [DllImport("shell32.dll")]
+    private static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
+
     private readonly DirectShowCameraController _camera = new();
     private readonly CoreAudioController _audio = new();
     private readonly DispatcherTimer _audioTimer;
+    private readonly DispatcherTimer _zoomHoldTimer;
+
+    private IntPtr _hIconBig = IntPtr.Zero;
+    private IntPtr _hIconSmall = IntPtr.Zero;
 
     private AppConfigData _config;
     private bool _suppressEvents;
     private int _selectedPresetSlot = 1;
     private int _frameBusy;
     private WriteableBitmap? _previewBitmap;
+
+    // PTZ Motor State (Supports both Absolute Coordinates & Logitech Relative Motor Drive)
+    private bool _hasRelativePan;
+    private bool _hasRelativeTilt;
+    private int _stepPulseMs = 190;
+    private int _activePanDir;
+    private int _activeTiltDir;
+    private int _activeZoomDir;
+    private readonly Stopwatch _panHoldSw = new();
+    private readonly Stopwatch _tiltHoldSw = new();
+    private CancellationTokenSource? _panPulseCts;
+    private CancellationTokenSource? _tiltPulseCts;
+    private CancellationTokenSource? _presetMoveCts;
+    private int _estPanMs;
+    private int _estTiltMs;
 
     private CameraPropertyRange _panRange = new();
     private CameraPropertyRange _tiltRange = new();
@@ -48,8 +86,46 @@ public partial class MainWindow : Window
         _audioTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(45) };
         _audioTimer.Tick += AudioTimer_Tick;
 
+        _zoomHoldTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(45) };
+        _zoomHoldTimer.Tick += ZoomHoldTimer_Tick;
+
+        SourceInitialized += MainWindow_SourceInitialized;
         Loaded += MainWindow_Loaded;
         Closed += MainWindow_Closed;
+    }
+
+    private void MainWindow_SourceInitialized(object? sender, EventArgs e)
+    {
+        ApplyNativeTaskbarIcons();
+    }
+
+    private void ApplyNativeTaskbarIcons()
+    {
+        try
+        {
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+
+            StreamResourceInfo? sri = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/app_icon.png"));
+            if (sri?.Stream == null) return;
+
+            using var srcBmp = new System.Drawing.Bitmap(sri.Stream);
+            using var bigBmp = new System.Drawing.Bitmap(srcBmp, new System.Drawing.Size(256, 256));
+            using var smallBmp = new System.Drawing.Bitmap(srcBmp, new System.Drawing.Size(32, 32));
+
+            _hIconBig = bigBmp.GetHicon();
+            _hIconSmall = smallBmp.GetHicon();
+
+            SendMessage(hwnd, WM_SETICON, ICON_BIG, _hIconBig);
+            SendMessage(hwnd, WM_SETICON, ICON_SMALL, _hIconSmall);
+
+            // Refresh Explorer icon cache once so overwritten EXE paths update immediately
+            SHChangeNotify(0x08000000 /* SHCNE_ASSOCCHANGED */, 0x0000, IntPtr.Zero, IntPtr.Zero);
+        }
+        catch
+        {
+            // Ignore GDI+ handle issues on headless servers
+        }
     }
 
     private void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -66,15 +142,26 @@ public partial class MainWindow : Window
 
     private void MainWindow_Closed(object? sender, EventArgs e)
     {
+        StopAllPtzMotion();
         _audioTimer.Stop();
+        _zoomHoldTimer.Stop();
         _camera.Dispose();
         _audio.Dispose();
+
+        if (_hIconBig != IntPtr.Zero) { DestroyIcon(_hIconBig); _hIconBig = IntPtr.Zero; }
+        if (_hIconSmall != IntPtr.Zero) { DestroyIcon(_hIconSmall); _hIconSmall = IntPtr.Zero; }
+    }
+
+    private void Window_Deactivated(object? sender, EventArgs e)
+    {
+        StopAllPtzMotion();
     }
 
     #region Device Discovery & Connection
 
     private void ScanAndConnectDevices()
     {
+        StopAllPtzMotion();
         _suppressEvents = true;
         try
         {
@@ -130,6 +217,7 @@ public partial class MainWindow : Window
 
     private void ConnectToSelectedCamera(CameraDeviceInfo dev)
     {
+        StopAllPtzMotion();
         bool wasPreviewing = _camera.IsPreviewRunning;
         if (!_camera.Connect(dev))
         {
@@ -181,24 +269,39 @@ public partial class MainWindow : Window
                 Freq50Btn.IsChecked = Freq60Btn.IsChecked = FreqAutoBtn.IsChecked = FreqOffBtn.IsChecked = false;
 
                 SetFrequencyState("พร้อมส่งคำสั่ง — กดปุ่ม 50 Hz · ไทย เพื่อตั้งค่ากันภาพลายเมื่อต่อกล้องจริง", isActiveLock: false);
-                SetStatus($"เชื่อมต่อ '{_camera.CurrentDevice?.Name}' แล้ว · เมื่อเสียบชุด Logi GROUP จริงจะอ่านและสลับ 50/60 Hz ได้ทันที", isAttention: false);
+                SetStatus($"เชื่อมต่อ '{_camera.CurrentDevice?.Name}' แล้ว", isAttention: false);
             }
 
+            // Detect both Absolute PTZ and Logitech UVC Relative PTZ Motors
             _panRange = _camera.GetCameraControlRange(CameraControlProperty.Pan);
             _tiltRange = _camera.GetCameraControlRange(CameraControlProperty.Tilt);
+            _hasRelativePan = _camera.SupportsRelativePan();
+            _hasRelativeTilt = _camera.SupportsRelativeTilt();
+
             _zoomRange = _camera.GetCameraControlRange(CameraControlProperty.Zoom);
             _focusRange = _camera.GetCameraControlRange(CameraControlProperty.Focus);
             _exposureRange = _camera.GetCameraControlRange(CameraControlProperty.Exposure);
 
-            BindSlider(PanSlider, PanValText, _panRange, "°");
-            BindSlider(TiltSlider, TiltValText, _tiltRange, "°");
-            BindSlider(ZoomSlider, ZoomValText, _zoomRange, "");
+            BindZoomSlider();
             BindAutoSlider(FocusSlider, FocusValText, FocusAutoCheck, _focusRange);
             BindAutoSlider(ExposureSlider, ExposureValText, ExposureAutoCheck, _exposureRange);
 
-            PanLeftBtn.IsEnabled = PanRightBtn.IsEnabled = _panRange.Supported;
-            TiltUpBtn.IsEnabled = TiltDownBtn.IsEnabled = _tiltRange.Supported;
-            PtzHomeBtn.IsEnabled = _panRange.Supported || _tiltRange.Supported || _zoomRange.Supported;
+            bool useRelativePanel = (_hasRelativePan || _hasRelativeTilt) && !_panRange.Supported && !_tiltRange.Supported;
+            RelativePtzPanel.Visibility = useRelativePanel ? Visibility.Visible : Visibility.Collapsed;
+            AbsolutePtzPanel.Visibility = useRelativePanel ? Visibility.Collapsed : Visibility.Visible;
+
+            if (!useRelativePanel)
+            {
+                BindSlider(PanSlider, PanValText, _panRange, "°");
+                BindSlider(TiltSlider, TiltValText, _tiltRange, "°");
+            }
+
+            bool canPan = _panRange.Supported || _hasRelativePan;
+            bool canTilt = _tiltRange.Supported || _hasRelativeTilt;
+
+            PanLeftBtn.IsEnabled = PanRightBtn.IsEnabled = canPan;
+            TiltUpBtn.IsEnabled = TiltDownBtn.IsEnabled = canTilt;
+            PtzHomeBtn.IsEnabled = canPan || canTilt || _zoomRange.Supported;
             ZoomInBtn.IsEnabled = ZoomOutBtn.IsEnabled = _zoomRange.Supported;
 
             _brightnessRange = _camera.GetVideoProcAmpRange(VideoProcAmpProperty.Brightness);
@@ -211,7 +314,7 @@ public partial class MainWindow : Window
 
             BindSlider(BrightnessSlider, BrightnessValText, _brightnessRange, "");
             BindSlider(ContrastSlider, ContrastValText, _contrastRange, "");
-            BindAutoSlider(WbSlider, WbValText, WbAutoCheck, _wbRange);
+            BindAutoSlider(WbSlider, WbValText, WbAutoCheck, _wbRange, "K");
             BindSlider(GainSlider, GainValText, _gainRange, "");
             BindSlider(SaturationSlider, SaturationValText, _saturationRange, "");
             BindSlider(SharpnessSlider, SharpnessValText, _sharpnessRange, "");
@@ -221,6 +324,34 @@ public partial class MainWindow : Window
         {
             _suppressEvents = false;
         }
+    }
+
+    private void BindZoomSlider()
+    {
+        if (!_zoomRange.Supported || _zoomRange.Max <= _zoomRange.Min)
+        {
+            ZoomSlider.IsEnabled = false;
+            ZoomSlider.Minimum = 100;
+            ZoomSlider.Maximum = 1000;
+            ZoomSlider.Value = 100;
+            ZoomValText.Text = "—";
+            return;
+        }
+
+        ZoomSlider.IsEnabled = true;
+        ZoomSlider.Minimum = _zoomRange.Min;
+        ZoomSlider.Maximum = _zoomRange.Max;
+        ZoomSlider.SmallChange = _zoomRange.Step;
+        ZoomSlider.LargeChange = Math.Max(_zoomRange.Step, (_zoomRange.Max - _zoomRange.Min) / 10.0);
+        ZoomSlider.Value = Math.Max(_zoomRange.Min, Math.Min(_zoomRange.Max, _zoomRange.CurrentValue));
+        ZoomValText.Text = FormatZoomReadout(_zoomRange.CurrentValue);
+    }
+
+    private string FormatZoomReadout(int raw)
+    {
+        if (_zoomRange.Min == 100 && _zoomRange.Max >= 400)
+            return $"{raw / 100.0:0.0}×";
+        return raw.ToString();
     }
 
     private void DisableAllCameraControls()
@@ -256,7 +387,7 @@ public partial class MainWindow : Window
         label.Text = $"{range.CurrentValue}{unit}";
     }
 
-    private static void BindAutoSlider(Slider slider, TextBlock label, CheckBox autoBox, CameraPropertyRange range)
+    private static void BindAutoSlider(Slider slider, TextBlock label, CheckBox autoBox, CameraPropertyRange range, string unit = "")
     {
         if (!range.Supported)
         {
@@ -277,7 +408,7 @@ public partial class MainWindow : Window
         slider.IsSnapToTickEnabled = range.Step > 1;
         slider.Value = Math.Max(range.Min, Math.Min(slider.Maximum, range.CurrentValue));
         slider.IsEnabled = !range.IsAuto;
-        label.Text = range.IsAuto ? "Auto" : range.CurrentValue.ToString();
+        label.Text = range.IsAuto ? string.Empty : $"{range.CurrentValue}{unit}";
     }
 
     #endregion
@@ -425,7 +556,7 @@ public partial class MainWindow : Window
 
                     if (topDown && backStride == stride)
                     {
-                        System.Runtime.InteropServices.Marshal.Copy(rgb24, 0, backBuffer, rgb24.Length);
+                        Marshal.Copy(rgb24, 0, backBuffer, rgb24.Length);
                     }
                     else
                     {
@@ -433,7 +564,7 @@ public partial class MainWindow : Window
                         {
                             int srcRow = topDown ? y : (height - 1 - y);
                             IntPtr destRow = IntPtr.Add(backBuffer, y * backStride);
-                            System.Runtime.InteropServices.Marshal.Copy(rgb24, srcRow * stride, destRow, stride);
+                            Marshal.Copy(rgb24, srcRow * stride, destRow, stride);
                         }
                     }
                     _previewBitmap.AddDirtyRect(new Int32Rect(0, 0, width, height));
@@ -458,7 +589,7 @@ public partial class MainWindow : Window
 
     #endregion
 
-    #region PTZ & Image Sliders
+    #region PTZ Motor Engine (Press-and-Hold Continuous + Tap Micro-Step + Keyboard)
 
     private void RackTab_Changed(object sender, RoutedEventArgs e)
     {
@@ -468,7 +599,312 @@ public partial class MainWindow : Window
         ImagePanel.Visibility = showPtz ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private void NudgeCameraControl(CameraPropertyRange range, Slider slider, int direction)
+    private void StepSpeed_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is RadioButton rb && int.TryParse(rb.Tag?.ToString(), out int ms))
+        {
+            _stepPulseMs = ms;
+        }
+    }
+
+    private void SetZeroHomeBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _estPanMs = 0;
+        _estTiltMs = 0;
+        SetStatus("บันทึกมุมกล้องปัจจุบันเป็นจุดอ้างอิง HOME (0, 0) เรียบร้อยแล้ว", isAttention: false);
+    }
+
+    private void StartPanMotion(int dir, UIElement? captureSource = null)
+    {
+        _presetMoveCts?.Cancel();
+        _panPulseCts?.Cancel();
+
+        if (_panRange.Supported)
+        {
+            NudgeAbsoluteSlider(_panRange, PanSlider, dir);
+            return;
+        }
+
+        if (!_hasRelativePan || _activePanDir == dir) return;
+
+        _activePanDir = dir;
+        _panHoldSw.Restart();
+        PtzDialRing.Stroke = (Brush)FindResource("DuskBlue");
+        _camera.SetRelativePan(dir);
+        captureSource?.CaptureMouse();
+    }
+
+    private void ReleasePanMotion(UIElement? captureSource = null)
+    {
+        if (captureSource?.IsMouseCaptured == true)
+            captureSource.ReleaseMouseCapture();
+
+        if (_activePanDir == 0) return;
+
+        int dir = _activePanDir;
+        _activePanDir = 0;
+        _panHoldSw.Stop();
+        long heldMs = _panHoldSw.ElapsedMilliseconds;
+
+        if (heldMs >= _stepPulseMs)
+        {
+            _camera.SetRelativePan(0);
+            _estPanMs = ClampMotorTravel(_estPanMs + dir * (int)heldMs);
+            UpdateDialRingHighlight();
+        }
+        else
+        {
+            int remaining = Math.Max(35, _stepPulseMs - (int)heldMs);
+            _panPulseCts?.Cancel();
+            var cts = new CancellationTokenSource();
+            _panPulseCts = cts;
+            Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(remaining, cts.Token);
+                    _camera.SetRelativePan(0);
+                    _estPanMs = ClampMotorTravel(_estPanMs + dir * _stepPulseMs);
+                    _ = Dispatcher.BeginInvoke(new Action(UpdateDialRingHighlight));
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            });
+        }
+    }
+
+    private void StartTiltMotion(int dir, UIElement? captureSource = null)
+    {
+        _presetMoveCts?.Cancel();
+        _tiltPulseCts?.Cancel();
+
+        if (_tiltRange.Supported)
+        {
+            NudgeAbsoluteSlider(_tiltRange, TiltSlider, dir);
+            return;
+        }
+
+        if (!_hasRelativeTilt || _activeTiltDir == dir) return;
+
+        _activeTiltDir = dir;
+        _tiltHoldSw.Restart();
+        PtzDialRing.Stroke = (Brush)FindResource("DuskBlue");
+        _camera.SetRelativeTilt(dir);
+        captureSource?.CaptureMouse();
+    }
+
+    private void ReleaseTiltMotion(UIElement? captureSource = null)
+    {
+        if (captureSource?.IsMouseCaptured == true)
+            captureSource.ReleaseMouseCapture();
+
+        if (_activeTiltDir == 0) return;
+
+        int dir = _activeTiltDir;
+        _activeTiltDir = 0;
+        _tiltHoldSw.Stop();
+        long heldMs = _tiltHoldSw.ElapsedMilliseconds;
+
+        if (heldMs >= _stepPulseMs)
+        {
+            _camera.SetRelativeTilt(0);
+            _estTiltMs = ClampMotorTravel(_estTiltMs + dir * (int)heldMs);
+            UpdateDialRingHighlight();
+        }
+        else
+        {
+            int remaining = Math.Max(35, _stepPulseMs - (int)heldMs);
+            _tiltPulseCts?.Cancel();
+            var cts = new CancellationTokenSource();
+            _tiltPulseCts = cts;
+            Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(remaining, cts.Token);
+                    _camera.SetRelativeTilt(0);
+                    _estTiltMs = ClampMotorTravel(_estTiltMs + dir * _stepPulseMs);
+                    _ = Dispatcher.BeginInvoke(new Action(UpdateDialRingHighlight));
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            });
+        }
+    }
+
+    private void StopAllPtzMotion()
+    {
+        _panPulseCts?.Cancel();
+        _tiltPulseCts?.Cancel();
+        _presetMoveCts?.Cancel();
+        _activePanDir = 0;
+        _activeTiltDir = 0;
+        _activeZoomDir = 0;
+        _zoomHoldTimer.Stop();
+        _camera.StopAllRelativeMotors();
+        UpdateDialRingHighlight();
+    }
+
+    private void UpdateDialRingHighlight()
+    {
+        if (PtzDialRing != null)
+        {
+            PtzDialRing.Stroke = (_activePanDir != 0 || _activeTiltDir != 0)
+                ? (Brush)FindResource("DuskBlue")
+                : (Brush)FindResource("RosyGranite");
+        }
+    }
+
+    private static int ClampMotorTravel(int ms) => Math.Max(-7000, Math.Min(7000, ms));
+
+    private async Task DriveRelativeToTargetAsync(int targetPanMs, int targetTiltMs)
+    {
+        _presetMoveCts?.Cancel();
+        _panPulseCts?.Cancel();
+        _tiltPulseCts?.Cancel();
+        _camera.StopAllRelativeMotors();
+
+        var cts = new CancellationTokenSource();
+        _presetMoveCts = cts;
+
+        int deltaPan = targetPanMs - _estPanMs;
+        int deltaTilt = targetTiltMs - _estTiltMs;
+
+        try
+        {
+            if (_hasRelativePan && Math.Abs(deltaPan) >= 40)
+            {
+                int dir = deltaPan > 0 ? 1 : -1;
+                int dur = Math.Min(7500, Math.Abs(deltaPan));
+                _camera.SetRelativePan(dir);
+                await Task.Delay(dur, cts.Token);
+                _camera.SetRelativePan(0);
+                _estPanMs = targetPanMs;
+            }
+
+            if (_hasRelativeTilt && Math.Abs(deltaTilt) >= 40)
+            {
+                int dir = deltaTilt > 0 ? 1 : -1;
+                int dur = Math.Min(5500, Math.Abs(deltaTilt));
+                _camera.SetRelativeTilt(dir);
+                await Task.Delay(dur, cts.Token);
+                _camera.SetRelativeTilt(0);
+                _estTiltMs = targetTiltMs;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            _camera.StopAllRelativeMotors();
+        }
+    }
+
+    // Dial Mouse Events
+    private void PanLeftBtn_MouseDown(object sender, MouseButtonEventArgs e) => StartPanMotion(-1, sender as UIElement);
+    private void PanRightBtn_MouseDown(object sender, MouseButtonEventArgs e) => StartPanMotion(+1, sender as UIElement);
+    private void PanBtn_MouseUp(object sender, MouseButtonEventArgs e) => ReleasePanMotion(sender as UIElement);
+    private void PanBtn_LostCapture(object sender, MouseEventArgs e) => ReleasePanMotion(null);
+
+    private void TiltUpBtn_MouseDown(object sender, MouseButtonEventArgs e) => StartTiltMotion(+1, sender as UIElement);
+    private void TiltDownBtn_MouseDown(object sender, MouseButtonEventArgs e) => StartTiltMotion(-1, sender as UIElement);
+    private void TiltBtn_MouseUp(object sender, MouseButtonEventArgs e) => ReleaseTiltMotion(sender as UIElement);
+    private void TiltBtn_LostCapture(object sender, MouseEventArgs e) => ReleaseTiltMotion(null);
+
+    // Zoom Hold & Click Events
+    private void ZoomInBtn_MouseDown(object sender, MouseButtonEventArgs e) => StartZoomHold(+1, sender as UIElement);
+    private void ZoomOutBtn_MouseDown(object sender, MouseButtonEventArgs e) => StartZoomHold(-1, sender as UIElement);
+
+    private void StartZoomHold(int dir, UIElement? src)
+    {
+        if (!_zoomRange.Supported) return;
+        _activeZoomDir = dir;
+        StepZoomBy(dir * Math.Max(_zoomRange.Step, (_zoomRange.Max - _zoomRange.Min) / 25));
+        src?.CaptureMouse();
+        _zoomHoldTimer.Start();
+    }
+
+    private void ZoomBtn_MouseUp(object sender, MouseEventArgs e)
+    {
+        if (sender is UIElement el && el.IsMouseCaptured)
+            el.ReleaseMouseCapture();
+        _activeZoomDir = 0;
+        _zoomHoldTimer.Stop();
+    }
+
+    private void ZoomHoldTimer_Tick(object? sender, EventArgs e)
+    {
+        if (_activeZoomDir == 0 || !_zoomRange.Supported)
+        {
+            _zoomHoldTimer.Stop();
+            return;
+        }
+        StepZoomBy(_activeZoomDir * Math.Max(_zoomRange.Step, (_zoomRange.Max - _zoomRange.Min) / 36));
+    }
+
+    private void StepZoomBy(int delta)
+    {
+        double next = Math.Max(_zoomRange.Min, Math.Min(_zoomRange.Max, ZoomSlider.Value + delta));
+        ZoomSlider.Value = next;
+    }
+
+    // Keyboard Arrow PTZ Support
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (Keyboard.FocusedElement is TextBox || Keyboard.FocusedElement is ComboBox)
+            return;
+
+        switch (e.Key)
+        {
+            case Key.Left:
+                if (!e.IsRepeat) StartPanMotion(-1);
+                e.Handled = true;
+                break;
+            case Key.Right:
+                if (!e.IsRepeat) StartPanMotion(+1);
+                e.Handled = true;
+                break;
+            case Key.Up:
+                if (!e.IsRepeat) StartTiltMotion(+1);
+                e.Handled = true;
+                break;
+            case Key.Down:
+                if (!e.IsRepeat) StartTiltMotion(-1);
+                e.Handled = true;
+                break;
+            case Key.Add:
+            case Key.OemPlus:
+                StepZoomBy(Math.Max(_zoomRange.Step, (_zoomRange.Max - _zoomRange.Min) / 25));
+                e.Handled = true;
+                break;
+            case Key.Subtract:
+            case Key.OemMinus:
+                StepZoomBy(-Math.Max(_zoomRange.Step, (_zoomRange.Max - _zoomRange.Min) / 25));
+                e.Handled = true;
+                break;
+        }
+    }
+
+    private void Window_PreviewKeyUp(object sender, KeyEventArgs e)
+    {
+        if (Keyboard.FocusedElement is TextBox) return;
+
+        switch (e.Key)
+        {
+            case Key.Left:
+            case Key.Right:
+                ReleasePanMotion();
+                e.Handled = true;
+                break;
+            case Key.Up:
+            case Key.Down:
+                ReleaseTiltMotion();
+                e.Handled = true;
+                break;
+        }
+    }
+
+    private static void NudgeAbsoluteSlider(CameraPropertyRange range, Slider slider, int direction)
     {
         if (!range.Supported) return;
         int step = Math.Max(range.Step, (range.Max - range.Min) / 18);
@@ -476,19 +912,20 @@ public partial class MainWindow : Window
         slider.Value = target;
     }
 
-    private void PanLeftBtn_Click(object sender, RoutedEventArgs e) => NudgeCameraControl(_panRange, PanSlider, -1);
-    private void PanRightBtn_Click(object sender, RoutedEventArgs e) => NudgeCameraControl(_panRange, PanSlider, +1);
-    private void TiltUpBtn_Click(object sender, RoutedEventArgs e) => NudgeCameraControl(_tiltRange, TiltSlider, +1);
-    private void TiltDownBtn_Click(object sender, RoutedEventArgs e) => NudgeCameraControl(_tiltRange, TiltSlider, -1);
-    private void ZoomInBtn_Click(object sender, RoutedEventArgs e) => NudgeCameraControl(_zoomRange, ZoomSlider, +1);
-    private void ZoomOutBtn_Click(object sender, RoutedEventArgs e) => NudgeCameraControl(_zoomRange, ZoomSlider, -1);
-
-    private void PtzHomeBtn_Click(object sender, RoutedEventArgs e)
+    private async void PtzHomeBtn_Click(object sender, RoutedEventArgs e)
     {
+        if (_zoomRange.Supported) ZoomSlider.Value = _zoomRange.Default;
+
         if (_panRange.Supported) PanSlider.Value = _panRange.Default;
         if (_tiltRange.Supported) TiltSlider.Value = _tiltRange.Default;
-        if (_zoomRange.Supported) ZoomSlider.Value = _zoomRange.Default;
-        SetStatus("รีเซ็ตตำแหน่งกล้องกลับจุดกึ่งกลาง (Home)", isAttention: false);
+
+        if ((_hasRelativePan || _hasRelativeTilt) && !_panRange.Supported && !_tiltRange.Supported)
+        {
+            SetStatus("กำลังหมุนกล้องกลับตำแหน่ง HOME และรีเซ็ตซูม 1.0×...", isAttention: false);
+            await DriveRelativeToTargetAsync(0, 0);
+        }
+
+        SetStatus("รีเซ็ตตำแหน่งกล้องกลับจุด HOME เรียบร้อย", isAttention: false);
     }
 
     private void PanSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -512,7 +949,7 @@ public partial class MainWindow : Window
         if (_suppressEvents || !_zoomRange.Supported) return;
         int v = SnapToStep((int)Math.Round(e.NewValue), _zoomRange);
         _camera.SetCameraControl(CameraControlProperty.Zoom, v, auto: false);
-        ZoomValText.Text = v.ToString();
+        ZoomValText.Text = FormatZoomReadout(v);
     }
 
     private void FocusAutoCheck_Changed(object sender, RoutedEventArgs e)
@@ -522,7 +959,7 @@ public partial class MainWindow : Window
         int v = SnapToStep((int)Math.Round(FocusSlider.Value), _focusRange);
         _camera.SetCameraControl(CameraControlProperty.Focus, v, isAuto);
         FocusSlider.IsEnabled = !isAuto;
-        FocusValText.Text = isAuto ? "Auto" : v.ToString();
+        FocusValText.Text = isAuto ? string.Empty : v.ToString();
     }
 
     private void FocusSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -540,7 +977,7 @@ public partial class MainWindow : Window
         int v = SnapToStep((int)Math.Round(ExposureSlider.Value), _exposureRange);
         _camera.SetCameraControl(CameraControlProperty.Exposure, v, isAuto);
         ExposureSlider.IsEnabled = !isAuto;
-        ExposureValText.Text = isAuto ? "Auto" : v.ToString();
+        ExposureValText.Text = isAuto ? string.Empty : v.ToString();
     }
 
     private void ExposureSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -574,7 +1011,7 @@ public partial class MainWindow : Window
         int v = SnapToStep((int)Math.Round(WbSlider.Value), _wbRange);
         _camera.SetVideoProcAmp(VideoProcAmpProperty.WhiteBalance, v, isAuto);
         WbSlider.IsEnabled = !isAuto;
-        WbValText.Text = isAuto ? "Auto" : $"{v}K";
+        WbValText.Text = isAuto ? string.Empty : $"{v}K";
     }
 
     private void WbSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -716,7 +1153,7 @@ public partial class MainWindow : Window
         RefreshPresetButtonsUi();
     }
 
-    private void PresetBtn_Click(object sender, RoutedEventArgs e)
+    private async void PresetBtn_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button btn || !int.TryParse(btn.Tag?.ToString(), out int slot)) return;
 
@@ -743,6 +1180,14 @@ public partial class MainWindow : Window
         if (_backlightRange.Supported && preset.Backlight.HasValue) _camera.SetVideoProcAmp(VideoProcAmpProperty.BacklightCompensation, preset.Backlight.Value, false);
 
         LoadAllCameraCapabilities();
+
+        if ((_hasRelativePan || _hasRelativeTilt) && !_panRange.Supported && !_tiltRange.Supported &&
+            (preset.RelPanMs.HasValue || preset.RelTiltMs.HasValue))
+        {
+            SetStatus($"กำลังหมุนกล้องไปยังพรีเซ็ต M{slot}: '{preset.Title}'...", isAttention: false);
+            await DriveRelativeToTargetAsync(preset.RelPanMs ?? _estPanMs, preset.RelTiltMs ?? _estTiltMs);
+        }
+
         SetStatus($"เรียกพรีเซ็ต M{slot}: '{preset.Title}' แล้ว", isAttention: false);
     }
 
@@ -756,6 +1201,8 @@ public partial class MainWindow : Window
         preset.PowerLineFrequency = _config.PreferredPowerLineHz;
         if (_panRange.Supported) preset.Pan = (int)Math.Round(PanSlider.Value);
         if (_tiltRange.Supported) preset.Tilt = (int)Math.Round(TiltSlider.Value);
+        preset.RelPanMs = _estPanMs;
+        preset.RelTiltMs = _estTiltMs;
         if (_zoomRange.Supported) preset.Zoom = (int)Math.Round(ZoomSlider.Value);
         if (_focusRange.Supported) { preset.Focus = (int)Math.Round(FocusSlider.Value); preset.FocusAuto = FocusAutoCheck.IsChecked == true; }
         if (_exposureRange.Supported) { preset.Exposure = (int)Math.Round(ExposureSlider.Value); preset.ExposureAuto = ExposureAutoCheck.IsChecked == true; }
